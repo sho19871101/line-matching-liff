@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>マッチング投票</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 16px; background: #f6f7f9; color: #222; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 16px; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    .my-id { font-size: 22px; font-weight: bold; color: #06c755; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+    .chip { border: 1.5px solid #ccc; border-radius: 8px; padding: 12px 4px; text-align: center; font-weight: bold; background: #fff; cursor: pointer; }
+    .chip.selected { border-color: #06c755; background: #e8f9ef; color: #059640; }
+    .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: bold; background: #06c755; color: #fff; cursor: pointer; }
+    .btn:disabled { background: #b5dec4; cursor: not-allowed; }
+    .msg { margin-top: 12px; font-size: 14px; color: #d93025; }
+    .ok { color: #059640; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>マッチング投票</h1>
+    <div>あなたの参加ID：<span id="myId" class="my-id">読込中...</span></div>
+  </div>
+
+  <div class="card">
+    <div>希望するお相手の参加IDを選択してください（最大 <span id="maxSelect">3</span> 名）</div>
+    <div id="candidateGrid" class="grid"></div>
+    <div id="statusMsg" class="msg"></div>
+  </div>
+
+  <button id="submitBtn" class="btn" disabled>投票を送信する</button>
+
+  <script>
+    const CONFIG = {
+      LIFF_ID: '2013072241-uSYb91c0',
+      GAS_API_URL: 'https://script.google.com/macros/s/YOUR_DEPLOY_ID/exec',
+      MAX_VOTES: 3,
+    };
+
+    let selectedIds = new Set();
+    let lineContext = { userId: '', idToken: '' };
+
+    document.getElementById('maxSelect').textContent = CONFIG.MAX_VOTES;
+
+    async function callGas(action, payload = {}) {
+      const res = await fetch(CONFIG.GAS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action,
+          userId: lineContext.userId,
+          idToken: lineContext.idToken,
+          ...payload,
+        }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || '通信エラーが発生しました');
+      return json.data;
+    }
+
+    async function main() {
+      try {
+        await liff.init({ liffId: CONFIG.LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+
+        const profile = await liff.getProfile();
+        lineContext.userId = profile.userId;
+        lineContext.idToken = liff.getIDToken() || '';
+
+        const data = await callGas('getVoterProfile');
+        document.getElementById('myId').textContent = data.participantId;
+        renderCandidates(data.candidates);
+      } catch (err) {
+        document.getElementById('myId').textContent = '-';
+        document.getElementById('statusMsg').textContent = err.message;
+      }
+    }
+
+    function renderCandidates(candidates) {
+      const grid = document.getElementById('candidateGrid');
+      grid.innerHTML = '';
+
+      if (candidates.length === 0) {
+        document.getElementById('statusMsg').textContent = '投票可能な相手がまだ登録されていません。';
+        return;
+      }
+
+      candidates.forEach((id) => {
+        const div = document.createElement('div');
+        div.className = 'chip';
+        div.textContent = id;
+        div.onclick = () => toggleCandidate(id, div);
+        grid.appendChild(div);
+      });
+    }
+
+    function toggleCandidate(id, el) {
+      const msgEl = document.getElementById('statusMsg');
+      msgEl.textContent = '';
+
+      if (selectedIds.has(id)) {
+        selectedIds.delete(id);
+        el.classList.remove('selected');
+      } else {
+        if (selectedIds.size >= CONFIG.MAX_VOTES) {
+          msgEl.textContent = `選択できるのは最大 ${CONFIG.MAX_VOTES} 名までです。`;
+          return;
+        }
+        selectedIds.add(id);
+        el.classList.add('selected');
+      }
+      document.getElementById('submitBtn').disabled = selectedIds.size === 0;
+    }
+
+    document.getElementById('submitBtn').onclick = async () => {
+      const btn = document.getElementById('submitBtn');
+      const msgEl = document.getElementById('statusMsg');
+      btn.disabled = true;
+      btn.textContent = '送信中...';
+      msgEl.textContent = '';
+
+      try {
+        const targets = Array.from(selectedIds);
+        await callGas('submitVote', { targetIds: targets });
+        msgEl.className = 'msg ok';
+        msgEl.textContent = `投票を受け付けました（選択: ${targets.join(', ')}）`;
+        setTimeout(() => {
+          if (liff.isInClient()) liff.closeWindow();
+        }, 1500);
+      } catch (err) {
+        msgEl.className = 'msg';
+        msgEl.textContent = err.message;
+        btn.disabled = false;
+        btn.textContent = '投票を送信する';
+      }
+    };
+
+    main();
+  </script>
+</body>
+</html>

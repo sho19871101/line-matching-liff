@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>連絡先QRコード送信</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 16px; background: #f6f7f9; color: #222; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 16px; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    .pair-info { font-size: 15px; background: #f0f9f4; padding: 10px; border-radius: 8px; margin-bottom: 12px; }
+    .preview { width: 100%; max-width: 240px; display: none; margin: 12px auto; border: 1px solid #ddd; border-radius: 8px; }
+    .btn { width: 100%; padding: 14px; border: none; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 10px; }
+    .btn-primary { background: #06c755; color: #fff; }
+    .btn-primary:disabled { background: #b5dec4; cursor: not-allowed; }
+    .btn-decline { background: #fff; color: #666; border: 1px solid #ccc; font-size: 14px; }
+    .msg { margin-top: 12px; font-size: 14px; color: #d93025; }
+    .ok { color: #059640; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>連絡先QRコードの送信</h1>
+    <div id="pairInfo" class="pair-info">情報を読み込み中...</div>
+
+    <div id="actionArea" style="display:none;">
+      <p style="font-size: 14px;">LINE等の連絡先QRコード画像を選択してください。送信するとお相手のLINEへ届きます。</p>
+      <input type="file" id="qrInput" accept="image/*" />
+      <img id="previewImg" class="preview" alt="QRプレビュー" />
+
+      <button id="uploadBtn" class="btn btn-primary" disabled>QRコードを送信する</button>
+      <button id="declineBtn" class="btn btn-decline">今回は交換しない</button>
+    </div>
+
+    <div id="statusMsg" class="msg"></div>
+  </div>
+
+  <script>
+    const CONFIG = {
+      LIFF_ID: '2013072241-a2KEOh7b',
+      GAS_API_URL: 'https://script.google.com/macros/s/YOUR_DEPLOY_ID/exec',
+    };
+
+    let lineContext = { userId: '', idToken: '' };
+    let currentMatchId = '';
+    let resizedImage = null;
+
+    function getMatchIdFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('matchId')) return params.get('matchId');
+      const liffState = params.get('liff.state');
+      if (liffState) {
+        const stateParams = new URLSearchParams(liffState.split('?')[1] || liffState);
+        return stateParams.get('matchId') || '';
+      }
+      return '';
+    }
+
+    async function callGas(action, payload = {}) {
+      const res = await fetch(CONFIG.GAS_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action,
+          userId: lineContext.userId,
+          idToken: lineContext.idToken,
+          matchId: currentMatchId,
+          ...payload,
+        }),
+      });
+      const json = await res.json();
+      if (!json.ok) throw new Error(json.error || '通信エラーが発生しました');
+      return json.data;
+    }
+
+    async function main() {
+      try {
+        await liff.init({ liffId: CONFIG.LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login();
+          return;
+        }
+
+        currentMatchId = getMatchIdFromUrl();
+        if (!currentMatchId) throw new Error('URLにマッチングIDが含まれていません。');
+
+        const profile = await liff.getProfile();
+        lineContext.userId = profile.userId;
+        lineContext.idToken = liff.getIDToken() || '';
+
+        const info = await callGas('getMatchInfo');
+        document.getElementById('pairInfo').innerHTML =
+          `お相手：<b>${info.maleId}</b> さん（あなた：${info.femaleId}）<br>状態：${info.exchangeStatus}`;
+
+        if (info.exchangeStatus === '待機中') {
+          document.getElementById('actionArea').style.display = 'block';
+        } else {
+          document.getElementById('statusMsg').className = 'msg ok';
+          document.getElementById('statusMsg').textContent = `この交換はすでに「${info.exchangeStatus}」として処理済みです。`;
+        }
+      } catch (err) {
+        document.getElementById('pairInfo').textContent = 'エラー';
+        document.getElementById('statusMsg').textContent = err.message;
+      }
+    }
+
+    document.getElementById('qrInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 800;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+          const dataUrl = canvas.toDataURL('image/png');
+          resizedImage = {
+            base64: dataUrl.split(',')[1],
+            mimeType: 'image/png',
+          };
+
+          const preview = document.getElementById('previewImg');
+          preview.src = dataUrl;
+          preview.style.display = 'block';
+          document.getElementById('uploadBtn').disabled = false;
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.getElementById('uploadBtn').onclick = async () => {
+      if (!resizedImage) return;
+      const uploadBtn = document.getElementById('uploadBtn');
+      const declineBtn = document.getElementById('declineBtn');
+      const msgEl = document.getElementById('statusMsg');
+
+      uploadBtn.disabled = true;
+      declineBtn.disabled = true;
+      uploadBtn.textContent = '送信中...';
+      msgEl.textContent = '';
+
+      try {
+        await callGas('uploadQr', {
+          imageBase64: resizedImage.base64,
+          mimeType: resizedImage.mimeType,
+        });
+        document.getElementById('actionArea').style.display = 'none';
+        msgEl.className = 'msg ok';
+        msgEl.textContent = 'QRコードを送信しました！お相手のLINEに届きます。';
+        setTimeout(() => { if (liff.isInClient()) liff.closeWindow(); }, 1500);
+      } catch (err) {
+        msgEl.className = 'msg';
+        msgEl.textContent = err.message;
+        uploadBtn.disabled = false;
+        declineBtn.disabled = false;
+        uploadBtn.textContent = 'QRコードを送信する';
+      }
+    };
+
+    document.getElementById('declineBtn').onclick = async () => {
+      if (!confirm('今回は連絡先を交換しない設定にしますか？（この操作は取り消せません）')) return;
+
+      const uploadBtn = document.getElementById('uploadBtn');
+      const declineBtn = document.getElementById('declineBtn');
+      const msgEl = document.getElementById('statusMsg');
+      uploadBtn.disabled = true;
+      declineBtn.disabled = true;
+
+      try {
+        await callGas('declineQr');
+        document.getElementById('actionArea').style.display = 'none';
+        msgEl.className = 'msg ok';
+        msgEl.textContent = '「今回は交換しない」として記録しました。';
+        setTimeout(() => { if (liff.isInClient()) liff.closeWindow(); }, 1500);
+      } catch (err) {
+        msgEl.className = 'msg';
+        msgEl.textContent = err.message;
+        uploadBtn.disabled = false;
+        declineBtn.disabled = false;
+      }
+    };
+
+    main();
+  </script>
+</body>
+</html>

@@ -9,6 +9,7 @@
     body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; padding: 16px; background: #f6f7f9; color: #222; }
     .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); margin-bottom: 16px; }
     h1 { font-size: 18px; margin: 0 0 8px; }
+    .event-badge { display: none; font-size: 13px; font-weight: bold; color: #059640; background: #e8f9ef; border: 1px solid #b5dec4; border-radius: 6px; padding: 4px 10px; margin-bottom: 10px; }
     .my-id { font-size: 22px; font-weight: bold; color: #06c755; }
     .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
     .chip { border: 1.5px solid #ccc; border-radius: 8px; padding: 12px 4px; text-align: center; font-weight: bold; background: #fff; cursor: pointer; }
@@ -21,6 +22,7 @@
 </head>
 <body>
   <div class="card">
+    <div id="eventBadge" class="event-badge"></div>
     <h1>マッチング投票</h1>
     <div>あなたの参加ID：<span id="myId" class="my-id">読込中...</span></div>
   </div>
@@ -38,6 +40,7 @@
       LIFF_ID: '2013072241-uSYb91c0',
       GAS_API_URL: 'https://script.google.com/macros/s/AKfycbz8T1xbCySkuPXp3sKXuNp5eppZnXPObbVNNGh1OD1by9azRMvRTtOEvGiLy0cnOHIs/exec',
       MAX_VOTES: 3,
+      DEFAULT_EVENT_NAME: '',
     };
 
     let selectedIds = new Set();
@@ -74,6 +77,12 @@
         lineContext.idToken = liff.getIDToken() || '';
 
         const data = await callGas('getVoterProfile');
+        const eventName = (data.eventName || CONFIG.DEFAULT_EVENT_NAME || '').trim();
+        if (eventName) {
+          const badge = document.getElementById('eventBadge');
+          badge.textContent = `参加イベント：${eventName}`;
+          badge.style.display = 'inline-block';
+        }
         document.getElementById('myId').textContent = data.participantId;
         renderCandidates(data.candidates);
       } catch (err) {
